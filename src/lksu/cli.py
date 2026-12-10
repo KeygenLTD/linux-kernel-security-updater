@@ -335,7 +335,11 @@ def main(argv=None):
         # Report failed scheduled actions too, without retrying a failed SMTP send.
         if cfg is not None and not report_attempted and args.command in notifications.UPDATE_COMMANDS:
             try:
-                notifications.send_event(cfg, args.command, {"status": "error", "error": str(exc)},
+                failure = {"status": "error", "error": str(exc)}
+                if isinstance(exc, core.BootSpaceError):
+                    failure.update(boot_free_bytes=exc.boot_free_bytes,
+                                   boot_required_bytes=exc.boot_required_bytes)
+                notifications.send_event(cfg, args.command, failure,
                                          send_report, build_email_report)
             except (core.LKSUError, OSError, ValueError, KeyError, smtplib.SMTPException) as mail_error:
                 print(f"LKSU report delivery failed: {mail_error}", file=sys.stderr)

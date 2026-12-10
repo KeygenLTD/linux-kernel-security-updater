@@ -27,6 +27,26 @@ class SafeKernelCleanupTests(unittest.TestCase):
         root.start()
         self.addCleanup(root.stop)
 
+    def test_dynamic_estimate_uses_real_artifact_sizes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            boot = Path(folder)
+            for name, size in (("vmlinuz-" + RUNNING, 20),
+                               ("initramfs-" + RUNNING + ".img", 80),
+                               ("vmlinuz-0-rescue-test", 20),
+                               ("initramfs-0-rescue-test.img", 80)):
+                with (boot / name).open("wb") as handle:
+                    handle.truncate(size * MIB)
+            self.assertEqual(kernel_cleanup.estimate_boot_required(RUNNING, boot), 164 * MIB)
+            (boot / "initramfs-0-rescue-test.img").unlink()
+            self.assertEqual(kernel_cleanup.estimate_boot_required(RUNNING, boot), 300 * MIB)
+            (boot / ("initramfs-" + RUNNING + ".img")).unlink()
+            self.assertEqual(kernel_cleanup.estimate_boot_required(RUNNING, boot), 500 * MIB)
+
+    def test_dynamic_requirement_does_not_delete_kernels_when_space_is_enough(self):
+        with patch.object(kernel_cleanup.shutil, "disk_usage", return_value=disk(250 * MIB)), patch.object(core, "run") as run:
+            self.assertEqual(kernel_cleanup.reclaim_for_update(required_bytes=200 * MIB), [])
+            run.assert_not_called()
+
     def test_cleanup_rejects_non_root(self):
         with patch.object(kernel_cleanup.os, "geteuid", return_value=1000):
             with self.assertRaisesRegex(core.LKSUError, "Root required"):
@@ -85,8 +105,10 @@ class SafeKernelCleanupTests(unittest.TestCase):
         ), patch.object(kernel_cleanup, "_protected_releases", return_value={FALLBACK, RUNNING}), patch.object(
             core, "run"
         ) as run:
-            with self.assertRaisesRegex(core.LKSUError, "only two installed kernels remain"):
+            with self.assertRaisesRegex(core.BootSpaceError, "only two installed kernels remain") as caught:
                 kernel_cleanup.reclaim_for_update()
+            self.assertEqual(caught.exception.boot_free_bytes, 250 * MIB)
+            self.assertEqual(caught.exception.boot_required_bytes, 500 * MIB)
             run.assert_not_called()
 
     def test_running_default_mismatch_refuses_cleanup(self):
@@ -156,10 +178,10 @@ class SafeKernelCleanupTests(unittest.TestCase):
             side_effect=lambda path: str(path) == "/boot/vmlinuz-" + RUNNING
         ), patch.object(core, "save"), patch.object(core, "run"), patch.object(
             kernel_cleanup, "reclaim_for_update", return_value=[ANCIENT]
-        ) as reclaim:
+        ) as reclaim, patch.object(kernel_cleanup, "estimate_boot_required", return_value=kernel_cleanup.MIN_BOOT_FREE):
             report = core.apply("all-stable")
-        reclaim.assert_called_once_with()
-        preflight.assert_called_once_with()
+        reclaim.assert_called_once_with(required_bytes=kernel_cleanup.MIN_BOOT_FREE)
+        preflight.assert_called_once_with(boot_required_bytes=kernel_cleanup.MIN_BOOT_FREE)
         self.assertEqual(report["cleaned_old_kernels"], [ANCIENT])
 
     def test_no_update_means_no_cleanup_even_when_space_low(self):

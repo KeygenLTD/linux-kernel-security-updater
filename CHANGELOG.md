@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.24 — Boot-space estimates and Turkish notifications
+
+- Estimate boot space from existing kernel and initramfs sizes with conservative headroom; retain two protected kernels and the fallback threshold when evidence is incomplete.
+- Report measured free space and estimated required space on boot-space failures.
+- Localize Turkish email errors and timestamps; retain original diagnostics in logs.
+
 ## v0.3.23 — Kernel maintenance notifications
 
 - Send concise English or Turkish notifications for verified outcomes and actions that require attention.

@@ -19,8 +19,19 @@ CONFIG = Path("/etc/lksu/config.json")
 VERSION = re.compile(r"^[A-Za-z0-9._+~-]+$")
 
 
+MIB = 1024 * 1024
+DEFAULT_BOOT_REQUIRED = 500 * MIB
+
+
 class LKSUError(RuntimeError):
     pass
+
+
+class BootSpaceError(LKSUError):
+    def __init__(self, message, free_bytes, required_bytes):
+        super().__init__(message)
+        self.boot_free_bytes = free_bytes
+        self.boot_required_bytes = required_bytes
 
 
 def run(*args, check=True, timeout=120):
@@ -77,7 +88,7 @@ def default_kernel():
     return value
 
 
-def preflight(require_boot_space=True):
+def preflight(require_boot_space=True, *, boot_required_bytes=DEFAULT_BOOT_REQUIRED):
     version = os_version()
     for binary in ("dnf", "rpm", "grubby", "findmnt", "systemctl"):
         if not shutil.which(binary):
@@ -87,8 +98,8 @@ def preflight(require_boot_space=True):
     if run("findmnt", "-n", "-o", "OPTIONS", "/boot", check=False).returncode == 0:
         pass  # /boot may also be part of /; disk_usage handles either layout.
     boot = shutil.disk_usage("/boot")
-    if require_boot_space and boot.free < 500 * 1024 * 1024:
-        raise LKSUError("Less than 500 MiB free on /boot")
+    if require_boot_space and boot.free < boot_required_bytes:
+        raise BootSpaceError("Insufficient /boot space for estimated kernel installation", boot.free, boot_required_bytes)
     if not Path("/boot/grub2/grub.cfg").exists() and not Path("/boot/efi/EFI/almalinux/grub.cfg").exists():
         raise LKSUError("GRUB configuration not found")
     running = os.uname().release
@@ -96,7 +107,7 @@ def preflight(require_boot_space=True):
         raise LKSUError("Running kernel has no verified boot image")
     if running not in installed():
         raise LKSUError("Running kernel is not represented by an installed kernel-core RPM")
-    return {"os": version, "running": running, "default": default_kernel(), "boot_free_mib": boot.free // 1048576}
+    return {"os": version, "running": running, "default": default_kernel(), "boot_free_mib": boot.free // MIB, "boot_free_bytes": boot.free}
 
 
 def updates():
@@ -137,13 +148,14 @@ def apply(policy):
     if STATE.exists() and json.loads(STATE.read_text()).get("pending"):
         raise LKSUError("Prior update still awaits post-boot verification")
     old = before["running"]
+    from .kernel_cleanup import estimate_boot_required, reclaim_for_update
+    required = estimate_boot_required(old)
+    free = before.get("boot_free_bytes", before.get("boot_free_mib", 0) * MIB)
     removed_old_kernels = []
-    if before.get("boot_free_mib", 500) < 500:
-        event("CLEANUP", "/boot below the minimum free-space threshold; checking safe obsolete-kernel cleanup.")
-        from .kernel_cleanup import reclaim_for_update
-        removed_old_kernels = reclaim_for_update()
-    # Validate free space, GRUB and the running kernel again before DNF.
-    preflight()
+    if free < required:
+        event("CLEANUP", "/boot below estimated space requirement; checking safe obsolete-kernel cleanup.")
+        removed_old_kernels = reclaim_for_update(required_bytes=required)
+    preflight(boot_required_bytes=required)
     event("UPDATE", "Eligible kernel upgrade found; installing repository RPM packages with DNF. Please do not close this session.")
     # Preserve the exact running kernel and its installed modules against DNF's installonly cleanup.
     # DNF installonly_limit is overridden for this transaction; never erase old RPMs here.

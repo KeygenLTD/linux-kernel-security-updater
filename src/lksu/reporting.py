@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import core
+from .localization import error_tr
 
 
 def _os_name():
@@ -116,7 +117,7 @@ def build_email_report(cfg, command, result, *, timestamp=None, hostname=None, o
     manual = status == "installed-awaiting-manual-reboot"
     if verified:
         heading = "Güncelleme Başarılı" if tr else "Update Successful"
-        detail = "Yeni kernel doğrulandı ve sağlık kontrolleri başarılı." if tr else "New kernel verified; health checks passed."
+        detail = "Yeni çekirdek doğrulandı ve sağlık kontrolleri başarılı." if tr else "New kernel verified; health checks passed."
         action = "İşlem gerekmiyor." if tr else "No action required."
     elif failed_verify:
         heading = "Müdahale Gerekiyor" if tr else "Action Required"
@@ -124,15 +125,20 @@ def build_email_report(cfg, command, result, *, timestamp=None, hostname=None, o
         action = "Başarısız servisleri ve kurtarma erişimini kontrol edin." if tr else "Check failed services and recovery access."
     elif manual:
         heading = "Müdahale Gerekiyor" if tr else "Action Required"
-        detail = "Kernel kuruldu ancak yeni kernel henüz çalışırken doğrulanmadı." if tr else "Kernel installed but not yet verified while running."
+        detail = "Çekirdek kuruldu ancak yeni çekirdek henüz çalışırken doğrulanmadı." if tr else "Kernel installed but not yet verified while running."
         action = (
             "Sağlayıcı konsolundan kurtarma erişimini teyit edin. Kontrollü yeniden başlatma sonrası doğrulama yapın."
             if tr else "Confirm provider-console recovery before a controlled reboot, then verify."
         )
     elif error:
         heading = "Güncelleme Yapılamadı" if tr else "Update Failed"
-        detail = str(result.get("error") or result.get("reboot_block_reason") or ("Bilinmeyen hata" if tr else "Unknown failure"))[:500]
-        action = "Sunucu durumunu kontrol edin; otomatik tekrar deneme doğrulanmadı." if tr else "Check server status; automatic retry not confirmed."
+        raw_error = result.get("error") or result.get("reboot_block_reason")
+        detail = error_tr(raw_error) if tr else str(raw_error or "Unknown failure")[:500]
+        if str(raw_error or "").startswith(("Insufficient /boot space", "Less than 500 MiB free on /boot")):
+            action = ("/boot bölümünü inceleyin. Korunan çekirdekleri elle silmeyin; yeterli alan sağlandıktan sonra zamanlanmış kontrol yeniden deneyebilir."
+                      if tr else "Inspect /boot. Do not manually delete protected kernels; the scheduled check can retry after sufficient space is available.")
+        else:
+            action = "Sunucu durumunu ve teknik kayıtları kontrol edin; otomatik tekrar deneme doğrulanmadı." if tr else "Check server status; automatic retry not confirmed."
     elif status == "self-updated":
         heading = "LKSU Güncellendi" if tr else "LKSU Updated"
         detail = str(result.get("installed_version") or ("Sürüm belirtilmedi" if tr else "Version not reported"))
@@ -145,11 +151,11 @@ def build_email_report(cfg, command, result, *, timestamp=None, hostname=None, o
             heading = "Uygun Güvenlik Güncellemesi Yok" if security_only else "Güncelleme Yok"
         else:
             heading = "No Eligible Security Updates" if security_only else "No Updates"
-        detail = "Kernel paketi kurulmadı." if tr else "No kernel packages were installed."
+        detail = "Çekirdek paketi kurulmadı." if tr else "No kernel packages were installed."
         action = "İşlem gerekmiyor." if tr else "No action required."
     else:
         heading = "İşlem Durumu Belirsiz" if tr else "Operation Status Unknown"
-        detail = str(status or "unknown")
+        detail = "İşlemin sonucu doğrulanamadı." if tr else str(status or "unknown")
         action = "Teknik kayıtları kontrol edin." if tr else "Review technical logs."
     lines = [
         "LKSU | " + heading,
@@ -157,21 +163,36 @@ def build_email_report(cfg, command, result, *, timestamp=None, hostname=None, o
         ("Sunucu: " if tr else "Server: ") + server,
         ("Sonuç: " if tr else "Result: ") + detail,
     ]
+    free = result.get("boot_free_bytes")
+    required = result.get("boot_required_bytes")
+    if isinstance(free, int) and isinstance(required, int):
+        lines.append(("/boot boş alan: " if tr else "/boot free space: ") + str(free // core.MIB) + " MiB")
+        lines.append(("Tahmini güvenli alan ihtiyacı: " if tr else "Estimated safe space requirement: ") +
+                     str((required + core.MIB - 1) // core.MIB) + " MiB")
     old = result.get("old_kernel")
     new = result.get("running") if verified else result.get("new_default") or result.get("reboot_target")
     if old:
-        lines.append(("Önceki kernel: " if tr else "Previous kernel: ") + str(old))
+        lines.append(("Önceki çekirdek: " if tr else "Previous kernel: ") + str(old))
     if new:
-        lines.append(("Yeni kernel: " if tr else "New kernel: ") + str(new))
+        lines.append(("Yeni çekirdek: " if tr else "New kernel: ") + str(new))
     services = result.get("services")
     if isinstance(services, dict):
         bad = [str(name) for name, ok in services.items() if not ok]
         if bad:
+            if tr:
+                bad = [name.replace("service:", "Servis: ", 1) if name.startswith("service:")
+                       else name.replace("url:", "Adres: ", 1) if name.startswith("url:") else name
+                       for name in bad]
             lines.append(("Başarısız kontroller: " if tr else "Failed checks: ") + ", ".join(bad[:12]))
+    if tr:
+        offset = timestamp.strftime("%z")
+        date_text = timestamp.strftime("%d.%m.%Y %H:%M:%S") + (" (UTC" + offset[:3] + ":" + offset[3:] + ")" if offset else "")
+    else:
+        date_text = timestamp.isoformat(timespec="seconds")
     lines.extend([
         "",
         ("Yapılması gereken: " if tr else "Next action: ") + action,
-        ("Tarih: " if tr else "Time: ") + timestamp.isoformat(timespec="seconds"),
+        ("Tarih: " if tr else "Time: ") + date_text,
         "",
     ])
     return "LKSU | {} | {}".format(heading, server), "\n".join(lines)
