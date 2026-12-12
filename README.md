@@ -3,7 +3,7 @@
 # 🛡️ LKSU
 ### Linux Kernel Security Updater
 
-**Safer kernel updates. Automatic checks. Verified recovery.**
+Monitor AlmaLinux kernel updates, check services after trial boots and keep a previous kernel available for recovery.
 
 [🇬🇧 English](README.md) · [🇹🇷 Türkçe](README.tr.md) · [Platform support](docs/platform-support.md)
 
@@ -23,6 +23,8 @@
 
 
 ## 🧭 Quick navigation
+
+Use **Star** to save LKSU. [Share on X](https://twitter.com/intent/tweet?url=https%3A%2F%2Fgithub.com%2FKeygenLTD%2Flinux-kernel-security-updater) · [LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2FKeygenLTD%2Flinux-kernel-security-updater)
 
 [Get started](#getting-started) · [Platforms](#supported-systems) · [FAQ](#frequently-asked-questions) · [Architecture](docs/architecture.md) · [Recovery](docs/recovery.md) · [CVE reporting](docs/cve-security.md) · [📧 SMTP](docs/email-smtp.md)
 
@@ -176,3 +178,6 @@ Review `sudo lksu configure-automation`. Reboot can be blocked by missing snapsh
 ## 🎬 Real terminal walkthrough
 
 A verified screen recording of real LKSU commands has not been published yet. We do not use simulated terminal footage. See the [recording guide](docs/terminal-recording.md) for safe VM capture and redaction requirements.
+
+
+Related project · [CyberPanel PHP Security Updater](https://github.com/KeygenLTD/cyberpanel-php-security-updater)
